@@ -1,0 +1,51 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Vela Notes Stdio MCP Bridge for Antigravity, Claude Desktop, Claude Code & Codex
+# Usage:
+#   VELA_SERVER_URL=http://127.0.0.1:3000 \
+#   VELA_MCP_TOKEN=vela_mcp_... \
+#   VELA_VAULT_KEY=... \
+#   /home/ahmet/noteapp/bin/vela-mcp
+
+require "net/http"
+require "uri"
+require "json"
+
+SERVER_URL = ENV.fetch("VELA_SERVER_URL", "http://127.0.0.1:3000").sub(%r{/+\z}, "")
+MCP_TOKEN = ENV["VELA_MCP_TOKEN"].to_s.strip
+VAULT_KEY = ENV["VELA_VAULT_KEY"].to_s.strip
+VAULT_PASSWORD = ENV["VELA_VAULT_PASSWORD"].to_s
+
+$stdout.sync = true
+$stderr.sync = true
+
+endpoint = URI("#{SERVER_URL}/mcp")
+
+$stdin.each_line do |line|
+  raw = line.strip
+  next if raw.empty?
+
+  begin
+    req = Net::HTTP::Post.new(endpoint)
+    req["Content-Type"] = "application/json"
+    req["Authorization"] = "Bearer #{MCP_TOKEN}"
+    req["X-Vault-Key"] = VAULT_KEY unless VAULT_KEY.empty?
+    req["X-Vault-Password"] = VAULT_PASSWORD if VAULT_KEY.empty? && !VAULT_PASSWORD.empty?
+    req.body = raw
+
+    res = Net::HTTP.start(endpoint.host, endpoint.port, use_ssl: endpoint.scheme == "https", open_timeout: 5, read_timeout: 30) do |http|
+      http.request(req)
+    end
+
+    body = res.body.to_s.strip
+    puts body unless body.empty?
+  rescue StandardError => e
+    parsed = JSON.parse(raw) rescue {}
+    puts JSON.generate(
+      jsonrpc: "2.0",
+      id: parsed["id"],
+      error: { code: -32000, message: "Vela MCP bridge error: #{e.message}" }
+    )
+  end
+end

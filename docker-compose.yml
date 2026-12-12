@@ -1,0 +1,26 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-vela_notes}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-change-me-strong-password}
+      POSTGRES_DB: ${PGDATABASE:-vela_notes_production}
+    volumes:
+      - vela_pgdata:/var/lib/postgresql/data
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - db
+    ports:
+      - "${PORT:-3000}:80"
+    environment:
+      RAILS_ENV: production
+      DATABASE_URL: ${DATABASE_URL:-postgres://vela_notes:change-me-strong-password@db:5432/vela_notes_production}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:-replace-with-rails-secret}
+      JWT_SECRET: ${JWT_SECRET:-replace-with-jwt-secret}
+
+volumes:
+  vela_pgdata:

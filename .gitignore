@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+web/dist/
+server/vendor/bundle/
+server/.bundle/
+
+# Local databases & env
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+data/
+.env
+.env.local
+
+# Logs & OS
+*.log
+.DS_Store
+
+# Ignore key files for decrypting credentials and more.
+/config/*.key
+
