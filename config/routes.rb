@@ -28,5 +28,7 @@ Rails.application.routes.draw do
 
     get "sync", to: "sync#pull"
     post "sync/push", to: "sync#push"
+    delete "notes/:id", to: "sync#destroy_note"
+    delete "trash", to: "sync#empty_trash"
   end
 end

@@ -1,11 +1,20 @@
 import { deriveVaultKey, exportVaultKeyBase64 } from "./vault.js";
-import { clearAllLocal, loadAllLocal, saveLocalFolder, saveLocalNote } from "./store.js";
+import {
+  clearAllLocal,
+  deleteLocalNotePermanently,
+  deleteLocalNotesPermanently,
+  loadAllLocal,
+  saveLocalFolder,
+  saveLocalNote
+} from "./store.js";
 import {
   claimOAuthHandoff,
   createMcpToken,
+  emptyTrashOnServer,
   listMcpTokens,
   loginAccount,
   logoutAccount,
+  permanentlyDeleteNote,
   registerAccount,
   revokeMcpToken,
   syncVault
@@ -28,7 +37,9 @@ const ICONS = {
   moon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
   search: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
   google: `<svg width="16" height="16" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1z"/><path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/></svg>`,
-  download: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`
+  download: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`,
+  save: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>`,
+  check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`
 };
 
 // Strict Auth Gate: user MUST authenticate (session + vaultKey required to enter workspace)
@@ -55,8 +66,84 @@ const state = {
   mcpTab: "antigravity",
   addingFolder: false,
   newFolderColor: FOLDER_COLORS[0],
-  addingTag: false
+  addingTag: false,
+  confirmDelete: null, // { mode: "single", noteId, title } | { mode: "empty", count }
+  deletingBusy: false,
+  hasUnsavedChanges: false,
+  savingToDb: false,
+  savedFlash: false,
+  confirmUnsavedExit: false
 };
+
+function evaluatePassword(password, confirmation) {
+  const pw = password || "";
+  const cf = confirmation || "";
+  const rules = {
+    length: pw.length >= 8,
+    upper: /[A-ZÇĞİÖŞÜ]/.test(pw),
+    lower: /[a-zçğıöşü]/.test(pw),
+    digit: /\d/.test(pw),
+    match: pw.length > 0 && cf.length > 0 && pw === cf
+  };
+  const passedCore = [rules.length, rules.upper, rules.lower, rules.digit].filter(Boolean).length;
+  const hasSymbol = /[^A-Za-zÇĞİÖŞÜçğıöşü0-9]/.test(pw);
+  let score = passedCore;
+  if (passedCore === 4 && (pw.length >= 12 || hasSymbol)) score = 5;
+
+  const meta =
+    pw.length === 0
+      ? { label: "Parola girin", pct: 0, color: "var(--border-strong)" }
+      : score <= 1
+        ? { label: "Zayıf", pct: 25, color: "var(--danger)" }
+        : score === 2
+          ? { label: "Orta", pct: 50, color: "var(--amber)" }
+          : score === 3
+            ? { label: "İyi", pct: 75, color: "var(--accent)" }
+            : { label: "Güçlü", pct: 100, color: "var(--success)" };
+
+  let error = null;
+  if (!rules.length) error = "Parola en az 8 karakter olmalıdır.";
+  else if (!rules.upper) error = "Parola en az 1 büyük harf içermelidir.";
+  else if (!rules.lower) error = "Parola en az 1 küçük harf içermelidir.";
+  else if (!rules.digit) error = "Parola en az 1 rakam içermelidir.";
+  else if (pw !== cf) error = "Parolalar birbiriyle eşleşmiyor.";
+
+  return { rules, meta, valid: error === null, error, hasConfirmation: cf.length > 0 };
+}
+
+function updatePasswordChecklistDom() {
+  const panel = document.getElementById("pw-check-panel");
+  if (!panel) return;
+  const pw = document.getElementById("auth-password")?.value || "";
+  const cf = document.getElementById("auth-password-confirmation")?.value || "";
+  const check = evaluatePassword(pw, cf);
+
+  const labelEl = document.getElementById("pw-strength-label");
+  const fillEl = document.getElementById("pw-strength-fill");
+  if (labelEl) {
+    labelEl.textContent = check.meta.label;
+    labelEl.style.color = pw.length ? check.meta.color : "var(--text-muted)";
+  }
+  if (fillEl) {
+    fillEl.style.width = `${check.meta.pct}%`;
+    fillEl.style.backgroundColor = check.meta.color;
+  }
+
+  const ruleMap = [
+    ["length", check.rules.length],
+    ["upper", check.rules.upper],
+    ["lower", check.rules.lower],
+    ["digit", check.rules.digit]
+  ];
+  for (const [key, ok] of ruleMap) {
+    const el = panel.querySelector(`[data-pw-rule="${key}"]`);
+    if (el) el.className = `pw-rule ${ok ? "ok" : ""}`;
+  }
+  const matchEl = panel.querySelector('[data-pw-rule="match"]');
+  if (matchEl) {
+    matchEl.className = `pw-rule ${check.rules.match ? "ok" : check.hasConfirmation ? "bad" : ""}`;
+  }
+}
 
 let syncTimer = null;
 
@@ -173,11 +260,11 @@ function createWelcomeNote(folderId) {
 }
 
 async function runSync() {
-  if (!state.session || !state.vaultKey) return;
+  if (!state.session || !state.vaultKey) return false;
   if (!navigator.onLine) {
     state.syncStatus = "offline";
     updateSyncPill();
-    return;
+    return false;
   }
   state.syncStatus = "syncing";
   updateSyncPill();
@@ -190,17 +277,75 @@ async function runSync() {
     state.notes = refreshed.notes;
     state.folders = refreshed.folders;
     state.syncStatus = "synced";
+    state.hasUnsavedChanges = false;
     updateSyncPill();
+    updateSaveButtonDom();
+    return true;
   } catch {
     state.syncStatus = navigator.onLine ? "error" : "offline";
     updateSyncPill();
+    return false;
+  }
+}
+
+async function saveAllToDatabase() {
+  if (!state.session || !state.vaultKey || state.savingToDb) return false;
+  state.savingToDb = true;
+  updateSaveButtonDom();
+  const ok = await runSync();
+  state.savingToDb = false;
+  if (ok) {
+    state.savedFlash = true;
+    updateSaveButtonDom();
+    setTimeout(() => {
+      state.savedFlash = false;
+      updateSaveButtonDom();
+    }, 1800);
+  } else {
+    updateSaveButtonDom();
+  }
+  return ok;
+}
+
+function updateSaveButtonDom() {
+  const btn = document.getElementById("btn-save-db");
+  const statusEl = document.getElementById("vela-save-status");
+  if (btn) {
+    if (state.savingToDb) {
+      btn.className = "btn-save dirty";
+      btn.disabled = true;
+      btn.innerHTML = `${ICONS.save}<span>Kaydediliyor...</span>`;
+    } else if (state.savedFlash && !state.hasUnsavedChanges) {
+      btn.className = "btn-save saved";
+      btn.disabled = false;
+      btn.innerHTML = `${ICONS.check}<span>Kaydedildi</span>`;
+    } else if (state.hasUnsavedChanges) {
+      btn.className = "btn-save dirty";
+      btn.disabled = false;
+      btn.innerHTML = `<span class="unsaved-dot"></span>${ICONS.save}<span>Kaydet</span>`;
+    } else {
+      btn.className = "btn-save";
+      btn.disabled = false;
+      btn.innerHTML = `${ICONS.save}<span>Kaydet</span>`;
+    }
+  }
+  if (statusEl) {
+    statusEl.textContent = state.savingToDb
+      ? "Veritabanına kaydediliyor..."
+      : state.hasUnsavedChanges
+        ? "Kaydedilmemiş değişiklik var (⌘S)"
+        : "Veritabanında güncel";
+    statusEl.style.color = state.hasUnsavedChanges ? "var(--amber)" : "var(--text-muted)";
   }
 }
 
 function scheduleSync() {
-  if (!state.session) return;
-  if (syncTimer) clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => void runSync(), 850);
+  // Mark unsaved changes so user explicitly saves to PostgreSQL via Kaydet (⌘S)
+  state.hasUnsavedChanges = true;
+  state.savedFlash = false;
+  if (state.syncStatus === "synced") state.syncStatus = "idle";
+  updateSyncPill();
+  updateSaveButtonDom();
 }
 
 function updateSyncPill() {
@@ -208,14 +353,14 @@ function updateSyncPill() {
   const dot = document.getElementById("vela-sync-dot");
   if (!dot) return;
   const labels = {
-    idle: "Şifreli Kasa",
-    syncing: "Eşitleniyor...",
-    synced: "Şifreli ve güncel",
+    idle: state.hasUnsavedChanges ? "Kaydedilmemiş değişiklik" : "Şifreli Kasa",
+    syncing: "Kaydediliyor...",
+    synced: "Veritabanında güncel",
     offline: "Çevrimdışı",
     error: "Bağlantı hatası"
   };
   if (pill) pill.textContent = labels[state.syncStatus] || "Şifreli Kasa";
-  dot.className = `sync-dot ${state.syncStatus === "offline" ? "offline" : state.syncStatus === "error" ? "error" : ""}`;
+  dot.className = `sync-dot ${state.syncStatus === "offline" || state.hasUnsavedChanges ? "offline" : state.syncStatus === "error" ? "error" : ""}`;
 }
 
 async function bootstrapWorkspace() {
@@ -347,33 +492,100 @@ async function persistNote(note, rerenderAll = false) {
   }
 }
 
+function pulseToolbarButton(cmd) {
+  const btn = document.querySelector(`.md-toolbar [data-fmt="${cmd}"]`);
+  if (!btn) return;
+  btn.classList.remove("is-triggered");
+  void btn.offsetWidth;
+  btn.classList.add("is-triggered");
+  setTimeout(() => btn.classList.remove("is-triggered"), 220);
+}
+
+function findRichAncestor(node, richRoot, predicate) {
+  let cur = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  while (cur && cur !== richRoot && richRoot.contains(cur)) {
+    if (predicate(cur)) return cur;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function updateToolbarActiveStates() {
+  const rich = document.getElementById("note-rich-editor");
+  const buttons = document.querySelectorAll(".md-toolbar [data-fmt]");
+  if (!buttons.length) return;
+
+  if (!rich || state.viewMode !== "rich") {
+    buttons.forEach((b) => b.classList.remove("active"));
+    return;
+  }
+
+  const sel = window.getSelection();
+  const anchor = sel && sel.rangeCount > 0 ? sel.anchorNode : null;
+  const inside = Boolean(anchor && rich.contains(anchor));
+
+  const active = {
+    bold: inside && document.queryCommandState("bold"),
+    italic: inside && document.queryCommandState("italic"),
+    h2: inside && Boolean(findRichAncestor(anchor, rich, (el) => el.tagName === "H2")),
+    task: inside && Boolean(findRichAncestor(anchor, rich, (el) => el.tagName === "LI" && el.classList.contains("task-item"))),
+    list:
+      inside &&
+      Boolean(
+        findRichAncestor(anchor, rich, (el) => el.tagName === "LI" && !el.classList.contains("task-item"))
+      ),
+    quote: inside && Boolean(findRichAncestor(anchor, rich, (el) => el.tagName === "BLOCKQUOTE")),
+    code: inside && Boolean(findRichAncestor(anchor, rich, (el) => el.tagName === "CODE" || el.tagName === "PRE"))
+  };
+
+  buttons.forEach((btn) => {
+    btn.classList.toggle("active", Boolean(active[btn.dataset.fmt]));
+  });
+}
+
 function applyRichCommand(cmd) {
   const note = getSelectedNote();
   if (!note || note.deletedAt !== null) return;
+  pulseToolbarButton(cmd);
 
   if (state.viewMode === "markdown") {
     const el = document.getElementById("note-body-input");
     if (!el) return;
-    const map = {
-      bold: ["**", "**", "kalın"],
-      italic: ["*", "*", "italik"],
-      h2: ["\n## ", "", "Başlık"],
-      task: ["\n- [ ] ", "", "Yapılacak"],
-      list: ["\n- ", "", "Madde"],
-      quote: ["\n> ", "", "Alıntı"],
-      code: ["`", "`", "kod"]
-    };
-    const spec = map[cmd];
-    if (!spec) return;
-    const [before, after, placeholder] = spec;
     const start = el.selectionStart;
     const end = el.selectionEnd;
-    const selected = note.body.slice(start, end) || placeholder;
-    note.body = note.body.slice(0, start) + before + selected + after + note.body.slice(end);
+    const rawSelected = note.body.slice(start, end);
+    let replacement = "";
+
+    if (cmd === "bold") {
+      const txt = rawSelected || "kalın";
+      replacement = `**${txt}**`;
+    } else if (cmd === "italic") {
+      const txt = rawSelected || "italik";
+      replacement = `*${txt}*`;
+    } else if (cmd === "h2") {
+      const lines = (rawSelected || "Başlık").split("\n");
+      replacement = lines.map((l) => (l.trim() ? `## ${l.replace(/^#+\s*/, "")}` : "")).join("\n");
+    } else if (cmd === "task") {
+      const lines = (rawSelected || "Yapılacak görev").split("\n");
+      replacement = lines.map((l) => (l.trim() ? `- [ ] ${l.replace(/^\s*[-*+]\s+(\[[ xX]\]\s+)?/, "")}` : "")).join("\n");
+    } else if (cmd === "list") {
+      const lines = (rawSelected || "Madde").split("\n");
+      replacement = lines.map((l) => (l.trim() ? `- ${l.replace(/^\s*[-*+]\s+/, "")}` : "")).join("\n");
+    } else if (cmd === "quote") {
+      const lines = (rawSelected || "Alıntı").split("\n");
+      replacement = lines.map((l) => (l.trim() ? `> ${l.replace(/^>\s*/, "")}` : ">")).join("\n");
+    } else if (cmd === "code") {
+      const txt = rawSelected || "kod";
+      replacement = txt.includes("\n") ? "```\n" + txt + "\n```" : `\`${txt}\``;
+    } else {
+      return;
+    }
+
+    note.body = note.body.slice(0, start) + replacement + note.body.slice(end);
     el.value = note.body;
     void persistNote(note, false);
     el.focus();
-    el.setSelectionRange(start + before.length, start + before.length + selected.length);
+    el.setSelectionRange(start, start + replacement.length);
     return;
   }
 
@@ -381,30 +593,81 @@ function applyRichCommand(cmd) {
   if (!rich) return;
   rich.focus();
 
+  const sel = window.getSelection();
+  const hasRange = sel && sel.rangeCount > 0 && rich.contains(sel.anchorNode);
+  const selectedText = hasRange ? sel.toString() : "";
+  const trimmedSel = selectedText.trim();
+  const anchorNode = hasRange ? sel.anchorNode : null;
+
   if (cmd === "bold") {
     document.execCommand("bold", false);
   } else if (cmd === "italic") {
     document.execCommand("italic", false);
   } else if (cmd === "h2") {
-    document.execCommand("formatBlock", false, "h2");
-  } else if (cmd === "list") {
-    document.execCommand("insertUnorderedList", false);
-  } else if (cmd === "quote") {
-    document.execCommand("formatBlock", false, "blockquote");
-  } else if (cmd === "code") {
-    const sel = window.getSelection();
-    const text = sel && sel.toString() ? sel.toString() : "kod";
-    document.execCommand("insertHTML", false, `<code>${escapeHtml(text)}</code>&nbsp;`);
+    const existingH2 = findRichAncestor(anchorNode, rich, (el) => el.tagName === "H2");
+    document.execCommand("formatBlock", false, existingH2 ? "p" : "h2");
   } else if (cmd === "task") {
-    document.execCommand(
-      "insertHTML",
-      false,
-      `<ul><li class="task-item"><input type="checkbox">Yapılacak görev</li></ul>`
-    );
+    const existingTask = findRichAncestor(anchorNode, rich, (el) => el.tagName === "LI" && el.classList.contains("task-item"));
+    if (existingTask && !trimmedSel.includes("\n") && (!trimmedSel || trimmedSel === existingTask.textContent.trim())) {
+      const p = document.createElement("p");
+      p.textContent = existingTask.textContent.trim();
+      const ul = existingTask.parentElement;
+      existingTask.remove();
+      if (ul && ul.children.length === 0) ul.replaceWith(p);
+      else if (ul) ul.after(p);
+    } else {
+      const lines = (trimmedSel || "Yapılacak görev")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const html = `<ul>${lines
+        .map((line) => `<li class="task-item"><input type="checkbox">${escapeHtml(line)}</li>`)
+        .join("")}</ul>`;
+      document.execCommand("insertHTML", false, html);
+    }
+  } else if (cmd === "list") {
+    const existingLi = findRichAncestor(anchorNode, rich, (el) => el.tagName === "LI" && !el.classList.contains("task-item"));
+    if (existingLi && !trimmedSel.includes("\n")) {
+      document.execCommand("insertUnorderedList", false);
+    } else if (trimmedSel) {
+      const lines = trimmedSel
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const html = `<ul>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`;
+      document.execCommand("insertHTML", false, html);
+    } else {
+      document.execCommand("insertUnorderedList", false);
+    }
+  } else if (cmd === "quote") {
+    const existingQuote = findRichAncestor(anchorNode, rich, (el) => el.tagName === "BLOCKQUOTE");
+    if (existingQuote && !trimmedSel.includes("\n")) {
+      const p = document.createElement("p");
+      p.innerHTML = existingQuote.innerHTML;
+      existingQuote.replaceWith(p);
+    } else if (trimmedSel) {
+      const html = `<blockquote>${escapeHtml(trimmedSel).replace(/\r?\n/g, "<br>")}</blockquote>`;
+      document.execCommand("insertHTML", false, html);
+    } else {
+      document.execCommand("formatBlock", false, "blockquote");
+    }
+  } else if (cmd === "code") {
+    const existingCode = findRichAncestor(anchorNode, rich, (el) => el.tagName === "CODE" || el.tagName === "PRE");
+    if (existingCode && !trimmedSel.includes("\n")) {
+      const textNode = document.createTextNode(existingCode.textContent || "");
+      const targetEl = existingCode.parentElement?.tagName === "PRE" ? existingCode.parentElement : existingCode;
+      targetEl.replaceWith(textNode);
+    } else if (selectedText.includes("\n")) {
+      document.execCommand("insertHTML", false, `<pre><code>${escapeHtml(selectedText)}</code></pre><p><br></p>`);
+    } else {
+      const text = trimmedSel || "kod";
+      document.execCommand("insertHTML", false, `<code>${escapeHtml(text)}</code>&nbsp;`);
+    }
   }
 
   note.body = htmlToMarkdown(rich);
   void persistNote(note, false);
+  updateToolbarActiveStates();
 }
 
 async function handleFileAttach(fileList) {
@@ -528,8 +791,32 @@ function renderAuthScreen() {
           </div>
           <div class="field">
             <label for="auth-password">Parola</label>
-            <input id="auth-password" type="password" required minlength="8" autocomplete="${state.authTab === "register" ? "new-password" : "current-password"}" placeholder="En az 8 karakter">
+            <input id="auth-password" name="password" type="password" required minlength="8" autocomplete="${state.authTab === "register" ? "new-password" : "current-password"}" placeholder="${state.authTab === "register" ? "En az 8 karakter, büyük/küçük harf ve rakam" : "Parolanız"}">
           </div>
+          ${
+            state.authTab === "register"
+              ? `<div class="field">
+                   <label for="auth-password-confirmation">Parola Tekrar</label>
+                   <input id="auth-password-confirmation" name="password_confirmation" type="password" required minlength="8" autocomplete="new-password" placeholder="Parolanızı tekrar yazın">
+                 </div>
+                 <div id="pw-check-panel" class="pw-panel" aria-live="polite">
+                   <div class="pw-meter-head">
+                     <span>Parola güvenliği</span>
+                     <span id="pw-strength-label">Parola girin</span>
+                   </div>
+                   <div class="pw-meter-track">
+                     <div id="pw-strength-fill" class="pw-meter-fill"></div>
+                   </div>
+                   <ul class="pw-rules">
+                     <li class="pw-rule" data-pw-rule="length"><span class="pw-rule-dot"></span>En az 8 karakter</li>
+                     <li class="pw-rule" data-pw-rule="upper"><span class="pw-rule-dot"></span>1 büyük harf</li>
+                     <li class="pw-rule" data-pw-rule="lower"><span class="pw-rule-dot"></span>1 küçük harf</li>
+                     <li class="pw-rule" data-pw-rule="digit"><span class="pw-rule-dot"></span>1 rakam</li>
+                     <li class="pw-rule" data-pw-rule="match" style="grid-column: 1 / -1;"><span class="pw-rule-dot"></span>Parolalar eşleşiyor</li>
+                   </ul>
+                 </div>`
+              : ""
+          }
 
           ${state.authError ? `<div class="error-box">${escapeHtml(state.authError)}</div>` : ""}
 
@@ -561,12 +848,44 @@ function renderAuthScreen() {
     state.authError = null;
     render();
   };
-  document.getElementById("auth-form").onsubmit = async (e) => {
+  const authForm = document.getElementById("auth-form");
+  if (state.authTab === "register") {
+    authForm.addEventListener("input", (ev) => {
+      const targetId = ev.target?.id;
+      if (targetId === "auth-password" || targetId === "auth-password-confirmation") {
+        updatePasswordChecklistDom();
+      }
+    });
+    updatePasswordChecklistDom();
+  }
+
+  authForm.onsubmit = async (e) => {
     e.preventDefault();
     const email = document.getElementById("auth-email").value.trim();
     const password = document.getElementById("auth-password").value;
+    const confirmationInput = document.getElementById("auth-password-confirmation");
+    const passwordConfirmation = confirmationInput ? confirmationInput.value : password;
     const nameInput = document.getElementById("auth-name");
     const name = nameInput ? nameInput.value.trim() : "";
+
+    if (state.authTab === "register") {
+      const check = evaluatePassword(password, passwordConfirmation);
+      if (!check.valid) {
+        state.authError = check.error;
+        const existingErr = authForm.querySelector(".error-box");
+        if (existingErr) {
+          existingErr.textContent = check.error;
+        } else {
+          const submitBtn = authForm.querySelector('button[type="submit"]');
+          const box = document.createElement("div");
+          box.className = "error-box";
+          box.textContent = check.error;
+          submitBtn.before(box);
+        }
+        updatePasswordChecklistDom();
+        return;
+      }
+    }
 
     state.authLoading = true;
     state.authError = null;
@@ -576,7 +895,7 @@ function renderAuthScreen() {
       const serverUrl = window.location.origin;
       const res =
         state.authTab === "register"
-          ? await registerAccount(serverUrl, email, password, name)
+          ? await registerAccount(serverUrl, email, password, name, passwordConfirmation)
           : await loginAccount(serverUrl, email, password);
 
       state.vaultKey = await deriveVaultKey(password, res.user.kdf_salt);
@@ -727,7 +1046,13 @@ function renderWorkspace() {
               <h2 class="list-title">${escapeHtml(getFilterTitle())}</h2>
               <span style="font-size:12px; color:var(--text-muted);">${filtered.length}</span>
             </div>
-            ${!isTrash ? `<button type="button" id="btn-new-note" class="btn-new">+ Yeni</button>` : ""}
+            ${
+              !isTrash
+                ? `<button type="button" id="btn-new-note" class="btn-new">+ Yeni</button>`
+                : filtered.length > 0
+                  ? `<button type="button" id="btn-empty-trash" class="btn-danger-soft" title="Çöp kutusundaki tüm notları kalıcı sil">${ICONS.trash} Boşalt</button>`
+                  : ""
+            }
           </div>
           <button type="button" id="btn-open-search" class="search-trigger">
             <span style="display:inline-flex; align-items:center; gap:7px;">${ICONS.search} Notlarda ara...</span>
@@ -799,31 +1124,38 @@ function renderWorkspace() {
               ${
                 !isNoteTrashed
                   ? `
+                <button type="button" id="btn-save-db" class="btn-save ${state.hasUnsavedChanges ? "dirty" : state.savedFlash ? "saved" : ""}" title="Notları şifreli olarak veritabanına kaydet (⌘S)">
+                  ${state.hasUnsavedChanges ? `<span class="unsaved-dot"></span>` : ""}${state.savedFlash && !state.hasUnsavedChanges ? ICONS.check : ICONS.save}
+                  <span>${state.savingToDb ? "Kaydediliyor..." : state.savedFlash && !state.hasUnsavedChanges ? "Kaydedildi" : "Kaydet"}</span>
+                </button>
                 <button type="button" id="btn-attach" class="icon-btn" title="Dosya veya görsel ekle (şifreli)">
                   ${ICONS.attach}
                   <span>Attach</span>
                 </button>
                 <input type="file" id="attach-file-input" multiple style="display:none;">
-              `
-                  : ""
-              }
-
-              <div class="theme-group">
-                <button type="button" data-view="rich" class="${state.viewMode === "rich" ? "active" : ""}">Yaz</button>
-                <button type="button" data-view="markdown" class="${state.viewMode === "markdown" ? "active" : ""}">Markdown</button>
-              </div>
-
-              ${
-                !isNoteTrashed
-                  ? `
+                <div class="theme-group">
+                  <button type="button" data-view="rich" class="${state.viewMode === "rich" ? "active" : ""}">Yaz</button>
+                  <button type="button" data-view="markdown" class="${state.viewMode === "markdown" ? "active" : ""}">Markdown</button>
+                </div>
                 <button type="button" id="btn-pin" class="icon-btn ${note.isPinned ? "pinned" : ""}" title="Sabitle">${ICONS.pin}</button>
                 <button type="button" id="btn-export-md" class="icon-btn" title="Markdown (.md) indir">.md</button>
                 <button type="button" id="btn-trash" class="icon-btn" title="Çöp kutusuna taşı">${ICONS.trash}</button>
               `
-                  : `<button type="button" id="btn-restore" class="btn-new">Geri Yükle</button>`
+                  : `
+                <button type="button" id="btn-restore" class="btn-new">Geri Yükle</button>
+                <button type="button" id="btn-permanent-delete" class="btn-danger-soft" title="Bu notu kalıcı olarak sil">${ICONS.trash} Kalıcı Sil</button>
+              `
               }
             </div>
           </header>
+
+          ${
+            isNoteTrashed
+              ? `<div class="trash-notice">
+                   <span>Bu not çöp kutusunda. Kalıcı olarak silindiğinde geri getirilemez.</span>
+                 </div>`
+              : ""
+          }
 
           ${
             !isNoteTrashed
@@ -896,7 +1228,7 @@ function renderWorkspace() {
 
           <footer class="editor-footer">
             <span id="vela-word-stats">${wordCount(note.body)} kelime, ${note.body.length} karakter</span>
-            <span>${escapeHtml(state.session?.user?.name || state.session?.user?.email || "")}</span>
+            <span id="vela-save-status" style="color:${state.hasUnsavedChanges ? "var(--amber)" : "var(--text-muted)"};">${state.hasUnsavedChanges ? "Kaydedilmemiş değişiklik var (⌘S)" : "Veritabanında güncel"}</span>
           </footer>`
         }
       </main>
@@ -904,6 +1236,8 @@ function renderWorkspace() {
 
     ${state.searchOpen ? renderSearchModalHtml() : ""}
     ${state.mcpOpen ? renderMcpModalHtml() : ""}
+    ${state.confirmDelete ? renderConfirmDeleteModalHtml() : ""}
+    ${state.confirmUnsavedExit ? renderUnsavedExitModalHtml() : ""}
   `;
 
   updateSyncPill();
@@ -1019,6 +1353,58 @@ function renderMcpModalHtml() {
   `;
 }
 
+function renderConfirmDeleteModalHtml() {
+  const cfg = state.confirmDelete;
+  const isEmpty = cfg.mode === "empty";
+  const heading = isEmpty ? "Çöp kutusunu boşalt" : "Notu kalıcı olarak sil";
+  const body = isEmpty
+    ? `Çöp kutusundaki ${cfg.count} not hem cihazından hem veritabanından kalıcı olarak silinecek. Bu işlem geri alınamaz.`
+    : `"${cfg.title || "Başlıksız Not"}" notu kalıcı olarak silinecek. Bu işlem geri alınamaz.`;
+
+  return `
+    <div id="confirm-del-backdrop" class="modal-backdrop">
+      <div class="modal-box" id="confirm-del-box" style="max-width:440px;">
+        <div class="modal-input-row" style="justify-content:space-between;">
+          <span style="font-weight:700; font-size:15px; color:var(--danger);">${escapeHtml(heading)}</span>
+          <button type="button" id="btn-cancel-del" class="icon-btn">×</button>
+        </div>
+        <div style="padding:18px 20px 20px;">
+          <p style="margin:0 0 18px; font-size:13.5px; line-height:1.6; color:var(--text-secondary);">${escapeHtml(body)}</p>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" id="btn-cancel-del-2" class="btn-soft" ${state.deletingBusy ? "disabled" : ""}>Vazgeç</button>
+            <button type="button" id="btn-confirm-del" class="btn-danger" ${state.deletingBusy ? "disabled" : ""}>
+              ${state.deletingBusy ? "Siliniyor..." : isEmpty ? "Tümünü Kalıcı Sil" : "Kalıcı Olarak Sil"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderUnsavedExitModalHtml() {
+  return `
+    <div id="unsaved-exit-backdrop" class="modal-backdrop">
+      <div class="modal-box" id="unsaved-exit-box" style="max-width:460px;">
+        <div class="modal-input-row" style="justify-content:space-between;">
+          <span style="font-weight:700; font-size:15px; color:var(--amber);">Kaydedilmeyen değişiklikler var</span>
+          <button type="button" id="btn-unsaved-cancel" class="icon-btn">×</button>
+        </div>
+        <div style="padding:18px 20px 20px;">
+          <p style="margin:0 0 18px; font-size:13.5px; line-height:1.6; color:var(--text-secondary);">
+            Çıkış yaparsanız veritabanına kaydedilmeyen değişiklikler silinecektir. Önce kaydetmek ister misiniz?
+          </p>
+          <div style="display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px;">
+            <button type="button" id="btn-unsaved-cancel-2" class="btn-soft">Vazgeç</button>
+            <button type="button" id="btn-unsaved-discard" class="btn-danger-soft">Kaydetmeden Çık</button>
+            <button type="button" id="btn-unsaved-save-exit" class="btn-new">Kaydet ve Çık</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function bindWorkspaceEvents() {
   const btnLogoCollapse = document.getElementById("btn-logo-collapse");
   if (btnLogoCollapse) {
@@ -1123,6 +1509,15 @@ function bindWorkspaceEvents() {
 
   const btnNew = document.getElementById("btn-new-note");
   if (btnNew) btnNew.onclick = () => void createNote();
+  const btnEmptyTrash = document.getElementById("btn-empty-trash");
+  if (btnEmptyTrash) {
+    btnEmptyTrash.onclick = () => {
+      const trashedCount = state.notes.filter((n) => n.deletedAt !== null).length;
+      if (trashedCount === 0) return;
+      state.confirmDelete = { mode: "empty", count: trashedCount };
+      render();
+    };
+  }
   const btnEmptyNew = document.getElementById("btn-empty-new");
   if (btnEmptyNew) btnEmptyNew.onclick = () => void createNote();
   const btnCenterNew = document.getElementById("btn-center-new");
@@ -1130,20 +1525,55 @@ function bindWorkspaceEvents() {
   const btnSync = document.getElementById("btn-sync-now");
   if (btnSync) btnSync.onclick = () => void runSync();
 
+  async function performSignOut() {
+    if (state.session?.token) {
+      await logoutAccount(state.session.serverUrl, state.session.token);
+    }
+    await clearAllLocal();
+    state.hasUnsavedChanges = false;
+    state.confirmUnsavedExit = false;
+    state.session = null;
+    state.vaultKey = null;
+    state.notes = [];
+    state.folders = [];
+    state.selectedNoteId = null;
+    render();
+  }
+
   const btnSignout = document.getElementById("btn-signout");
   if (btnSignout) {
     btnSignout.onclick = async () => {
-      if (state.session?.token) {
-        await logoutAccount(state.session.serverUrl, state.session.token);
+      if (state.hasUnsavedChanges) {
+        state.confirmUnsavedExit = true;
+        render();
+        return;
       }
-      await clearAllLocal();
-      state.session = null;
-      state.vaultKey = null;
-      state.notes = [];
-      state.folders = [];
-      state.selectedNoteId = null;
+      await performSignOut();
+    };
+  }
+
+  if (state.confirmUnsavedExit) {
+    const closeUnsaved = () => {
+      state.confirmUnsavedExit = false;
       render();
     };
+    const bd = document.getElementById("unsaved-exit-backdrop");
+    const bx = document.getElementById("unsaved-exit-box");
+    if (bd) bd.onclick = closeUnsaved;
+    if (bx) bx.onclick = (e) => e.stopPropagation();
+    const c1 = document.getElementById("btn-unsaved-cancel");
+    const c2 = document.getElementById("btn-unsaved-cancel-2");
+    if (c1) c1.onclick = closeUnsaved;
+    if (c2) c2.onclick = closeUnsaved;
+    const discardBtn = document.getElementById("btn-unsaved-discard");
+    if (discardBtn) discardBtn.onclick = () => void performSignOut();
+    const saveExitBtn = document.getElementById("btn-unsaved-save-exit");
+    if (saveExitBtn) {
+      saveExitBtn.onclick = async () => {
+        await saveAllToDatabase();
+        await performSignOut();
+      };
+    }
   }
 
   const btnOpenSearch = document.getElementById("btn-open-search");
@@ -1155,6 +1585,9 @@ function bindWorkspaceEvents() {
       document.getElementById("search-input")?.focus();
     };
   }
+
+  const btnSaveDb = document.getElementById("btn-save-db");
+  if (btnSaveDb) btnSaveDb.onclick = () => void saveAllToDatabase();
 
   // Editor events
   const note = getSelectedNote();
@@ -1172,7 +1605,11 @@ function bindWorkspaceEvents() {
       richEditor.oninput = () => {
         note.body = htmlToMarkdown(richEditor);
         void persistNote(note, false);
+        updateToolbarActiveStates();
       };
+      richEditor.onkeyup = () => updateToolbarActiveStates();
+      richEditor.onmouseup = () => updateToolbarActiveStates();
+      richEditor.onclick = () => updateToolbarActiveStates();
       richEditor.onchange = (e) => {
         if (e.target.tagName === "INPUT" && e.target.type === "checkbox") {
           note.body = htmlToMarkdown(richEditor);
@@ -1260,6 +1697,14 @@ function bindWorkspaceEvents() {
       btnRestore.onclick = () => {
         note.deletedAt = null;
         void persistNote(note, true);
+      };
+    }
+
+    const btnPermanentDelete = document.getElementById("btn-permanent-delete");
+    if (btnPermanentDelete) {
+      btnPermanentDelete.onclick = () => {
+        state.confirmDelete = { mode: "single", noteId: note.id, title: note.title.trim() };
+        render();
       };
     }
 
@@ -1376,6 +1821,75 @@ function bindWorkspaceEvents() {
       };
     });
   }
+
+  // Permanent Trash Deletion Confirmation Modal
+  if (state.confirmDelete) {
+    const closeConfirm = () => {
+      if (state.deletingBusy) return;
+      state.confirmDelete = null;
+      render();
+    };
+    const backdrop = document.getElementById("confirm-del-backdrop");
+    const box = document.getElementById("confirm-del-box");
+    if (backdrop) backdrop.onclick = closeConfirm;
+    if (box) box.onclick = (e) => e.stopPropagation();
+    const cancel1 = document.getElementById("btn-cancel-del");
+    const cancel2 = document.getElementById("btn-cancel-del-2");
+    if (cancel1) cancel1.onclick = closeConfirm;
+    if (cancel2) cancel2.onclick = closeConfirm;
+
+    const confirmBtn = document.getElementById("btn-confirm-del");
+    if (confirmBtn) {
+      confirmBtn.onclick = async () => {
+        if (state.deletingBusy) return;
+        const cfg = state.confirmDelete;
+        state.deletingBusy = true;
+        render();
+
+        try {
+          // Ensure pending soft-deletes are flushed before permanent delete on server
+          if (syncTimer) {
+            clearTimeout(syncTimer);
+            syncTimer = null;
+          }
+          if (navigator.onLine && state.session?.token && state.vaultKey) {
+            await runSync();
+          }
+
+          if (cfg.mode === "single") {
+            if (navigator.onLine && state.session?.token) {
+              try {
+                await permanentlyDeleteNote(state.session.serverUrl, state.session.token, cfg.noteId);
+              } catch (err) {
+                // Ignore 404 if note was never synced to server
+                if (!String(err.message || "").includes("bulunamadı")) throw err;
+              }
+            }
+            await deleteLocalNotePermanently(cfg.noteId);
+            state.notes = state.notes.filter((n) => n.id !== cfg.noteId);
+            if (state.selectedNoteId === cfg.noteId) {
+              const next = getFilteredNotes()[0];
+              state.selectedNoteId = next ? next.id : null;
+            }
+          } else if (cfg.mode === "empty") {
+            const trashedIds = state.notes.filter((n) => n.deletedAt !== null).map((n) => n.id);
+            if (navigator.onLine && state.session?.token) {
+              await emptyTrashOnServer(state.session.serverUrl, state.session.token);
+            }
+            await deleteLocalNotesPermanently(trashedIds);
+            state.notes = state.notes.filter((n) => n.deletedAt === null);
+            state.selectedNoteId = null;
+          }
+        } catch (err) {
+          alert(err instanceof Error ? err.message : "Kalıcı silme başarısız oldu");
+        } finally {
+          state.deletingBusy = false;
+          state.confirmDelete = null;
+          render();
+        }
+      };
+    }
+  }
 }
 
 function render() {
@@ -1393,6 +1907,20 @@ window.addEventListener("keydown", (e) => {
     state.searchQuery = "";
     render();
     if (state.searchOpen) document.getElementById("search-input")?.focus();
+  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && state.session) {
+    e.preventDefault();
+    void saveAllToDatabase();
+  }
+});
+
+document.addEventListener("selectionchange", () => {
+  if (state.session) updateToolbarActiveStates();
+});
+
+window.addEventListener("beforeunload", (e) => {
+  if (state.session && state.hasUnsavedChanges) {
+    e.preventDefault();
+    e.returnValue = "Kaydedilmeyen değişiklikler silinecektir.";
   }
 });
 

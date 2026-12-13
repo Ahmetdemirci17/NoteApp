@@ -80,6 +80,23 @@ module Api
       }, status: :ok
     end
 
+    def destroy_note
+      note = current_user.notes.find_by(client_id: params[:id].to_s)
+      return render json: { error: "Not bulunamadı" }, status: :not_found unless note
+
+      if note.deleted_at_ms.nil?
+        return render json: { error: "Kalıcı silme için not önce çöp kutusunda olmalıdır" }, status: :unprocessable_entity
+      end
+
+      note.destroy!
+      render json: { status: "permanently_deleted", id: params[:id].to_s }, status: :ok
+    end
+
+    def empty_trash
+      deleted_count = current_user.notes.where.not(deleted_at_ms: nil).delete_all
+      render json: { status: "trash_emptied", deleted_count: deleted_count }, status: :ok
+    end
+
     private
 
     def valid_cipher_item?(item)

@@ -9,12 +9,15 @@ module Api
     end
 
     def register
-      user = User.new(
+      attrs = {
         email: params[:email],
         name: params[:name],
         password: params[:password],
         provider: "email"
-      )
+      }
+      attrs[:password_confirmation] = params[:password_confirmation] if params.key?(:password_confirmation)
+
+      user = User.new(attrs)
 
       if user.save
         token, _session = user.record_sign_in!(request: request)

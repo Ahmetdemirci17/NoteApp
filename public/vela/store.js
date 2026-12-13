@@ -92,6 +92,25 @@ export async function setLastSyncAt(timestamp) {
   await txDone(tx);
 }
 
+export async function deleteLocalNotePermanently(noteId) {
+  const db = await openVelaDB();
+  const tx = db.transaction(["notes", "pendingOps"], "readwrite");
+  tx.objectStore("notes").delete(noteId);
+  tx.objectStore("pendingOps").delete(`note:${noteId}`);
+  await txDone(tx);
+}
+
+export async function deleteLocalNotesPermanently(noteIds) {
+  if (!noteIds || noteIds.length === 0) return;
+  const db = await openVelaDB();
+  const tx = db.transaction(["notes", "pendingOps"], "readwrite");
+  for (const id of noteIds) {
+    tx.objectStore("notes").delete(id);
+    tx.objectStore("pendingOps").delete(`note:${id}`);
+  }
+  await txDone(tx);
+}
+
 export async function clearAllLocal() {
   const db = await openVelaDB();
   const tx = db.transaction(["notes", "folders", "meta", "pendingOps"], "readwrite");

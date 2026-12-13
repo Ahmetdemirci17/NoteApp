@@ -22,10 +22,15 @@ async function apiFetch(serverUrl, path, options = {}, token = null) {
   return data;
 }
 
-export function registerAccount(serverUrl, email, password, name = "") {
+export function registerAccount(serverUrl, email, password, name = "", passwordConfirmation = password) {
   return apiFetch(serverUrl, "/api/auth/register", {
     method: "POST",
-    body: JSON.stringify({ email, password, name })
+    body: JSON.stringify({
+      email,
+      password,
+      password_confirmation: passwordConfirmation,
+      name
+    })
   });
 }
 
@@ -59,6 +64,14 @@ export function createMcpToken(serverUrl, token, name) {
 
 export function revokeMcpToken(serverUrl, token, id) {
   return apiFetch(serverUrl, `/api/mcp_tokens/${id}`, { method: "DELETE" }, token);
+}
+
+export function permanentlyDeleteNote(serverUrl, token, noteId) {
+  return apiFetch(serverUrl, `/api/notes/${encodeURIComponent(noteId)}`, { method: "DELETE" }, token);
+}
+
+export function emptyTrashOnServer(serverUrl, token) {
+  return apiFetch(serverUrl, "/api/trash", { method: "DELETE" }, token);
 }
 
 export async function syncVault({ serverUrl, token, vaultKey }) {

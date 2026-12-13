@@ -1,6 +1,7 @@
-const CACHE_NAME = "vela-notes-shell-v1";
+const CACHE_NAME = "vela-notes-shell-v3";
 const SHELL_ASSETS = [
   "/",
+  "/app",
   "/icon.svg",
   "/vela/app.js",
   "/vela/vault.js",

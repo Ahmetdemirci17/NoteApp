@@ -38,9 +38,38 @@ class EncryptedVaultApiTest < ActionDispatch::IntegrationTest
     assert challenge.present?
   end
 
-  test "register, user_sessions tracking, encrypted sync, and logout revocation in PostgreSQL" do
+  test "register enforces strong password rules and password_confirmation" do
+    # Too short
     post "/api/auth/register",
-      params: { name: "Ahmet Yılmaz", email: "ahmet@example.com", password: "super-secret-password" },
+      params: { name: "Test", email: "weak1@example.com", password: "Ab1", password_confirmation: "Ab1" },
+      as: :json
+    assert_response :unprocessable_entity
+
+    # Missing uppercase
+    post "/api/auth/register",
+      params: { name: "Test", email: "weak2@example.com", password: "weakpassword1", password_confirmation: "weakpassword1" },
+      as: :json
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body)["error"], "büyük harf"
+
+    # Missing digit
+    post "/api/auth/register",
+      params: { name: "Test", email: "weak3@example.com", password: "WeakPassword", password_confirmation: "WeakPassword" },
+      as: :json
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body)["error"], "rakam"
+
+    # Mismatched confirmation
+    post "/api/auth/register",
+      params: { name: "Test", email: "weak4@example.com", password: "StrongPass1", password_confirmation: "Different1" },
+      as: :json
+    assert_response :unprocessable_entity
+    assert_includes JSON.parse(response.body)["error"], "eşleşmiyor"
+  end
+
+  test "register, user_sessions tracking, encrypted sync, permanent trash delete, and logout revocation in PostgreSQL" do
+    post "/api/auth/register",
+      params: { name: "Ahmet Yılmaz", email: "ahmet@example.com", password: "SuperSecret123", password_confirmation: "SuperSecret123" },
       as: :json
     assert_response :created
     auth = JSON.parse(response.body)
@@ -61,7 +90,7 @@ class EncryptedVaultApiTest < ActionDispatch::IntegrationTest
     sessions_body = JSON.parse(response.body)
     assert_equal 1, sessions_body["sessions"].size
 
-    # Push encrypted folder & note
+    # Push encrypted folder & notes (one active, two trashed)
     post "/api/sync/push",
       params: {
         folders: [
@@ -82,6 +111,24 @@ class EncryptedVaultApiTest < ActionDispatch::IntegrationTest
             is_pinned: true,
             updated_at: 2000,
             deleted_at: nil
+          },
+          {
+            id: "note-trash-1",
+            folder_id: nil,
+            encrypted_payload: "aes-gcm-cipher-trash-1",
+            iv: "random-iv-trash-1",
+            is_pinned: false,
+            updated_at: 2100,
+            deleted_at: 2100
+          },
+          {
+            id: "note-trash-2",
+            folder_id: nil,
+            encrypted_payload: "aes-gcm-cipher-trash-2",
+            iv: "random-iv-trash-2",
+            is_pinned: false,
+            updated_at: 2200,
+            deleted_at: 2200
           }
         ]
       },
@@ -89,10 +136,28 @@ class EncryptedVaultApiTest < ActionDispatch::IntegrationTest
       as: :json
     assert_response :success
 
+    # Cannot permanently delete an active (non-trashed) note
+    delete "/api/notes/note-uuid-1", headers: headers
+    assert_response :unprocessable_entity
+    assert user.notes.exists?(client_id: "note-uuid-1")
+
+    # Permanently delete a single trashed note
+    delete "/api/notes/note-trash-1", headers: headers
+    assert_response :success
+    assert_not user.notes.exists?(client_id: "note-trash-1")
+
+    # Empty remaining trash while preserving active note
+    delete "/api/trash", headers: headers
+    assert_response :success
+    assert_equal 1, JSON.parse(response.body)["deleted_count"]
+    assert_not user.notes.exists?(client_id: "note-trash-2")
+    assert user.notes.exists?(client_id: "note-uuid-1")
+
     # Pull changes
     get "/api/sync", params: { since: 0 }, headers: headers
     assert_response :success
     pulled = JSON.parse(response.body)
+    assert_equal 1, pulled["notes"].size
     assert_equal "aes-gcm-cipher-note-v2", pulled["notes"].first["encrypted_payload"]
 
     # Logout revokes session in PostgreSQL

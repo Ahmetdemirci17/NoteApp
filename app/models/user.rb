@@ -15,7 +15,9 @@ class User < ApplicationRecord
   validates :email, presence: true, uniqueness: true, format: { with: URI::MailTo::EMAIL_REGEXP }
   validates :kdf_salt, presence: true
   validates :provider, presence: true
-  validates :password, presence: true, length: { minimum: 8 }, if: :password_required?
+  validates :password, presence: true, if: :password_required?
+  validate :password_complexity, if: :password_required?
+  validate :password_confirmation_matches, if: :password_required?
 
   def record_sign_in!(request:)
     increment!(:sign_in_count)
@@ -39,6 +41,28 @@ class User < ApplicationRecord
 
   def password_required?
     provider == "email" && (new_record? || password.present?)
+  end
+
+  def password_complexity
+    return if password.blank?
+
+    if password.length < 8
+      errors.add(:base, "Parola en az 8 karakter olmalıdır")
+    elsif !password.match?(/[A-ZÇĞİÖŞÜ]/)
+      errors.add(:base, "Parola en az 1 büyük harf içermelidir")
+    elsif !password.match?(/[a-zçğıöşü]/)
+      errors.add(:base, "Parola en az 1 küçük harf içermelidir")
+    elsif !password.match?(/\d/)
+      errors.add(:base, "Parola en az 1 rakam içermelidir")
+    end
+  end
+
+  def password_confirmation_matches
+    return if password_confirmation.nil?
+
+    if password != password_confirmation
+      errors.add(:base, "Parolalar birbiriyle eşleşmiyor")
+    end
   end
 
   def assign_defaults
