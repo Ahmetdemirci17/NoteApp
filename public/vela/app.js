@@ -573,6 +573,128 @@ async function persistNote(note, rerenderAll = false) {
   }
 }
 
+function countMarkdownTasks(md) {
+  const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+  let inCode = false;
+  let total = 0;
+  let done = 0;
+  for (const line of lines) {
+    if (line.trim().startsWith("```")) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) continue;
+    const match = line.match(/^\s*[-*+]\s+\[([ xX])\]\s+/);
+    if (match) {
+      total++;
+      if (match[1].toLowerCase() === "x") done++;
+    }
+  }
+  return { total, done };
+}
+
+function renderTaskProgressHtml(body) {
+  const { total, done } = countMarkdownTasks(body);
+  const ratio = total > 0 ? done / total : 0;
+  const pct = Math.round(ratio * 100);
+  const isComplete = total > 0 && done === total;
+  const label = isComplete
+    ? `Tüm görevler tamamlandı (${done}/${total})`
+    : `${done} / ${total} görev tamamlandı`;
+
+  return `
+    <div id="vela-task-progress" class="task-progress-strip ${total === 0 ? "is-empty" : ""} ${isComplete ? "is-complete" : ""}" role="status" aria-live="polite">
+      <div class="task-progress-head">
+        <span class="task-progress-label">${ICONS.check}<span id="vela-task-progress-label">${label}</span></span>
+        <span id="vela-task-progress-pct" class="task-progress-pct">%${pct}</span>
+      </div>
+      <div class="task-progress-track">
+        <div id="vela-task-progress-fill" class="task-progress-fill" style="transform:scaleX(${ratio});"></div>
+      </div>
+    </div>
+  `;
+}
+
+function updateTaskProgressBar(body, celebrateIfJustCompleted = false) {
+  const strip = document.getElementById("vela-task-progress");
+  if (!strip) return;
+  const { total, done } = countMarkdownTasks(body);
+  const ratio = total > 0 ? done / total : 0;
+  const pct = Math.round(ratio * 100);
+  const wasComplete = strip.classList.contains("is-complete");
+  const isComplete = total > 0 && done === total;
+
+  strip.classList.toggle("is-empty", total === 0);
+  strip.classList.toggle("is-complete", isComplete);
+
+  const labelEl = document.getElementById("vela-task-progress-label");
+  if (labelEl) {
+    labelEl.textContent = isComplete
+      ? `Tüm görevler tamamlandı (${done}/${total})`
+      : `${done} / ${total} görev tamamlandı`;
+  }
+  const pctEl = document.getElementById("vela-task-progress-pct");
+  if (pctEl) pctEl.textContent = `%${pct}`;
+  const fillEl = document.getElementById("vela-task-progress-fill");
+  if (fillEl) fillEl.style.transform = `scaleX(${ratio})`;
+
+  if (celebrateIfJustCompleted && isComplete && !wasComplete) {
+    strip.classList.remove("is-just-completed");
+    void strip.offsetWidth;
+    strip.classList.add("is-just-completed");
+    setTimeout(() => strip.classList.remove("is-just-completed"), 620);
+  }
+}
+
+function spawnTaskSparks(checkbox) {
+  if (!checkbox || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const rect = checkbox.getBoundingClientRect();
+  if (!rect.width && !rect.height) return;
+
+  const burst = document.createElement("div");
+  burst.className = "vela-task-burst";
+  burst.setAttribute("aria-hidden", "true");
+  burst.style.left = `${rect.left + rect.width / 2}px`;
+  burst.style.top = `${rect.top + rect.height / 2}px`;
+
+  const sparks = [
+    { angle: "-35deg", dist: "18px", color: "var(--task-ink-spark-a)", dash: true },
+    { angle: "25deg", dist: "17px", color: "var(--task-ink-spark-b)", dash: false },
+    { angle: "85deg", dist: "19px", color: "var(--task-ink-spark-a)", dash: true },
+    { angle: "145deg", dist: "17px", color: "var(--task-ink-spark-b)", dash: false },
+    { angle: "205deg", dist: "18px", color: "var(--task-ink-spark-a)", dash: true },
+    { angle: "265deg", dist: "16px", color: "var(--task-ink-spark-b)", dash: false }
+  ];
+
+  for (const s of sparks) {
+    const dot = document.createElement("span");
+    dot.className = `vela-task-spark${s.dash ? " is-dash" : ""}`;
+    dot.style.setProperty("--spark-angle", s.angle);
+    dot.style.setProperty("--spark-dist", s.dist);
+    dot.style.setProperty("--spark-color", s.color);
+    burst.appendChild(dot);
+  }
+
+  document.body.appendChild(burst);
+  setTimeout(() => burst.remove(), 480);
+
+  if (typeof navigator.vibrate === "function") {
+    try { navigator.vibrate(8); } catch {}
+  }
+}
+
+function syncTaskItemStates(richEditor) {
+  if (!richEditor) return;
+  richEditor.querySelectorAll("li.task-item").forEach((li) => {
+    const cb = li.querySelector('input[type="checkbox"]');
+    if (!cb) {
+      li.classList.remove("task-item", "is-done", "task-just-checked");
+    } else {
+      li.classList.toggle("is-done", Boolean(cb.checked));
+    }
+  });
+}
+
 function pulseToolbarButton(cmd) {
   const btn = document.querySelector(`.md-toolbar [data-fmt="${cmd}"]`);
   if (!btn) return;
@@ -664,6 +786,7 @@ function applyRichCommand(cmd) {
 
     note.body = note.body.slice(0, start) + replacement + note.body.slice(end);
     el.value = note.body;
+    updateTaskProgressBar(note.body, false);
     void persistNote(note, false);
     el.focus();
     el.setSelectionRange(start, start + replacement.length);
@@ -747,6 +870,8 @@ function applyRichCommand(cmd) {
   }
 
   note.body = htmlToMarkdown(rich);
+  syncTaskItemStates(rich);
+  updateTaskProgressBar(note.body, false);
   void persistNote(note, false);
   updateToolbarActiveStates();
 }
@@ -1319,6 +1444,8 @@ function renderWorkspace() {
                   : ""
               }
 
+              ${renderTaskProgressHtml(note.body)}
+
               ${
                 state.viewMode === "rich"
                   ? `<div id="note-rich-editor" class="rich-editor" contenteditable="${isNoteTrashed ? "false" : "true"}" data-placeholder="Yazmaya başla... Metni seçip B (Kalın) veya I (İtalik) uygulayabilirsin.">${note.body ? renderMarkdown(note.body) : ""}</div>`
@@ -1791,8 +1918,11 @@ function bindWorkspaceEvents() {
 
     const richEditor = document.getElementById("note-rich-editor");
     if (richEditor) {
+      syncTaskItemStates(richEditor);
       richEditor.oninput = () => {
+        syncTaskItemStates(richEditor);
         note.body = htmlToMarkdown(richEditor);
+        updateTaskProgressBar(note.body, false);
         void persistNote(note, false);
         updateToolbarActiveStates();
       };
@@ -1801,7 +1931,21 @@ function bindWorkspaceEvents() {
       richEditor.onclick = () => updateToolbarActiveStates();
       richEditor.onchange = (e) => {
         if (e.target.tagName === "INPUT" && e.target.type === "checkbox") {
+          const li = e.target.closest("li.task-item");
+          if (li) {
+            li.classList.toggle("is-done", e.target.checked);
+            if (e.target.checked) {
+              li.classList.remove("task-just-checked");
+              void li.offsetWidth;
+              li.classList.add("task-just-checked");
+              setTimeout(() => li.classList.remove("task-just-checked"), 520);
+              spawnTaskSparks(e.target);
+            } else {
+              li.classList.remove("task-just-checked");
+            }
+          }
           note.body = htmlToMarkdown(richEditor);
+          updateTaskProgressBar(note.body, e.target.checked);
           void persistNote(note, false);
         }
       };
@@ -1820,6 +1964,7 @@ function bindWorkspaceEvents() {
     if (bodyInput) {
       bodyInput.oninput = (e) => {
         note.body = e.target.value;
+        updateTaskProgressBar(note.body, false);
         void persistNote(note, false);
       };
       bodyInput.onkeydown = (e) => {

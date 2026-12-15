@@ -24,6 +24,17 @@
   --danger: #dc2626;
   --success: #059669;
 
+  --task-ink-bg: #14171f;
+  --task-ink-bg-end: #333a4a;
+  --task-ink-fg: #ffffff;
+  --task-ink-ring: rgba(20, 23, 31, 0.48);
+  --task-ink-glow: rgba(20, 23, 31, 0.16);
+  --task-ink-wash: rgba(20, 23, 31, 0.065);
+  --task-ink-spark-a: #14171f;
+  --task-ink-spark-b: #64748b;
+  --task-ink-complete-bg: rgba(20, 23, 31, 0.045);
+  --task-ink-complete-border: rgba(20, 23, 31, 0.18);
+
   --shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.04);
   --shadow-float: 0 16px 44px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.05);
 }
@@ -50,6 +61,17 @@
   --amber: #f59e0b;
   --danger: #f87171;
   --success: #34d399;
+
+  --task-ink-bg: #f1f3f7;
+  --task-ink-bg-end: #cbd5e1;
+  --task-ink-fg: #0e1015;
+  --task-ink-ring: rgba(241, 243, 247, 0.56);
+  --task-ink-glow: rgba(241, 243, 247, 0.2);
+  --task-ink-wash: rgba(241, 243, 247, 0.085);
+  --task-ink-spark-a: #f1f3f7;
+  --task-ink-spark-b: #94a3b8;
+  --task-ink-complete-bg: rgba(241, 243, 247, 0.055);
+  --task-ink-complete-border: rgba(241, 243, 247, 0.2);
 
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 16px rgba(0, 0, 0, 0.2);
   --shadow-float: 0 20px 52px rgba(0, 0, 0, 0.58), 0 2px 10px rgba(0, 0, 0, 0.35);
@@ -845,14 +867,295 @@ body.is-resizing {
 .rich-editor h3 { font-size: 1.08rem; font-weight: 600; margin: 0.9rem 0 0.35rem; }
 .rich-editor p, .rich-editor div { margin: 0.45rem 0; }
 .rich-editor ul, .rich-editor ol { margin: 0.55rem 0; padding-left: 1.4rem; }
-.rich-editor li.task-item { list-style: none; margin-left: -1.4rem; }
+
+/* ===== TACTILE TASK CHECKLIST & INK-DRAW MICRO-INTERACTIONS ===== */
+.task-progress-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 18px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--bg-list);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 260ms ease, background-color 260ms ease;
+}
+
+.task-progress-strip.is-empty {
+  display: none;
+}
+
+.task-progress-strip.is-complete {
+  border-color: var(--task-ink-complete-border);
+  background: var(--task-ink-complete-bg);
+}
+
+.task-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+
+.task-progress-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-progress-strip.is-complete .task-progress-label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.task-progress-pct {
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.task-progress-strip.is-complete .task-progress-pct {
+  color: var(--text-primary);
+}
+
+.task-progress-track {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.task-progress-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--task-ink-bg-end) 0%, var(--task-ink-bg) 100%);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), background 260ms ease;
+  will-change: transform;
+}
+
+.task-progress-strip.is-complete .task-progress-fill {
+  background: var(--task-ink-bg);
+}
+
+.task-progress-strip.is-just-completed .task-progress-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.65) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: taskBarSheen 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.dark .task-progress-strip.is-just-completed .task-progress-track::after {
+  background: linear-gradient(90deg, transparent 0%, rgba(14, 16, 21, 0.28) 50%, transparent 100%);
+}
+
+@keyframes taskBarSheen {
+  to { transform: translateX(100%); }
+}
+
+.rich-editor li.task-item {
+  position: relative;
+  list-style: none;
+  margin: 3px -10px 3px calc(-1.4rem - 10px);
+  padding: 5px 12px 5px 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  transition: background-color 180ms ease, color 220ms ease, opacity 220ms ease;
+}
+
+.rich-editor li.task-item:hover {
+  background: var(--bg-hover);
+}
+
+.rich-editor li.task-item.is-done,
+.rich-editor li.task-item:has(> input[type="checkbox"]:checked) {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--text-muted);
+  text-decoration-thickness: 1.4px;
+  opacity: 0.76;
+}
+
+.rich-editor li.task-item.is-done strong,
+.rich-editor li.task-item.is-done code,
+.rich-editor li.task-item:has(> input[type="checkbox"]:checked) strong,
+.rich-editor li.task-item:has(> input[type="checkbox"]:checked) code {
+  opacity: 0.85;
+}
+
+/* Subtle left-to-right completion ink-wash shimmer */
+.rich-editor li.task-item.task-just-checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--task-ink-wash) 45%,
+    var(--task-ink-wash) 60%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: taskRowWash 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes taskRowWash {
+  0% { transform: translateX(-100%); opacity: 0.9; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+
 .rich-editor li.task-item input[type="checkbox"] {
-  margin-right: 0.5rem;
-  vertical-align: -2px;
-  width: 15px;
-  height: 15px;
-  accent-color: var(--accent);
+  appearance: none;
+  -webkit-appearance: none;
+  position: absolute;
+  left: 12px;
+  top: 9px;
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  border-radius: 6px;
+  border: 1.75px solid var(--border-strong);
+  background: var(--bg-editor);
   cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    background-color 200ms ease,
+    box-shadow 200ms ease,
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.rich-editor li.task-item input[type="checkbox"]:hover {
+  border-color: var(--task-ink-bg);
+  box-shadow: 0 0 0 3px var(--task-ink-wash);
+}
+
+.rich-editor li.task-item input[type="checkbox"]:active {
+  transform: scale(0.86);
+}
+
+/* Concentric geometric ripple ring */
+.rich-editor li.task-item input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 9px;
+  border: 1.8px solid var(--task-ink-ring);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.74);
+}
+
+/* Fine-tip pen ink-draw SVG checkmark (masked so light/dark contrast stays razor sharp) */
+.rich-editor li.task-item input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--task-ink-fg);
+  -webkit-mask: center / 13px 13px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.2 8.4L6.5 11.7L13 4.8' stroke='%23000000' stroke-width='2.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask: center / 13px 13px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.2 8.4L6.5 11.7L13 4.8' stroke='%23000000' stroke-width='2.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  clip-path: inset(0 100% 0 0);
+  opacity: 0;
+  transition: clip-path 240ms cubic-bezier(0.22, 1, 0.36, 1) 45ms, opacity 120ms ease;
+}
+
+.rich-editor li.task-item input[type="checkbox"]:checked {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--task-ink-bg) 0%, var(--task-ink-bg-end) 100%);
+  box-shadow: 0 2px 8px var(--task-ink-glow);
+}
+
+.rich-editor li.task-item input[type="checkbox"]:checked::after {
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+}
+
+.rich-editor li.task-item.task-just-checked input[type="checkbox"] {
+  animation: taskCheckPop 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.rich-editor li.task-item.task-just-checked input[type="checkbox"]::before {
+  animation: taskRippleRing 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes taskCheckPop {
+  0% { transform: scale(1); }
+  28% { transform: scale(0.82); }
+  68% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes taskRippleRing {
+  0% { transform: scale(0.72); opacity: 0.85; border-color: var(--task-ink-ring); }
+  100% { transform: scale(1.52); opacity: 0; border-color: var(--task-ink-ring); }
+}
+
+/* Fixed-layer minimal 6-point ink-spark burst (zero contenteditable DOM intrusion) */
+.vela-task-burst {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 9999;
+}
+
+.vela-task-spark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 999px;
+  background: var(--spark-color, var(--accent));
+  opacity: 0;
+  transform: translate(0, 0) scale(0.4);
+  animation: taskSparkFly 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vela-task-spark.is-dash {
+  width: 6px;
+  height: 2px;
+  margin: -1px 0 0 -3px;
+}
+
+@keyframes taskSparkFly {
+  0% {
+    opacity: 0.95;
+    transform: rotate(var(--spark-angle)) translateX(4px) scale(0.7);
+  }
+  55% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--spark-angle)) translateX(var(--spark-dist)) scale(0.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-progress-fill,
+  .rich-editor li.task-item,
+  .rich-editor li.task-item input[type="checkbox"],
+  .rich-editor li.task-item input[type="checkbox"]::after {
+    transition: none !important;
+    animation: none !important;
+  }
+  .rich-editor li.task-item.task-just-checked::after,
+  .rich-editor li.task-item.task-just-checked input[type="checkbox"]::before,
+  .task-progress-strip.is-just-completed .task-progress-track::after,
+  .vela-task-burst {
+    display: none !important;
+  }
 }
 .rich-editor blockquote {
   border-left: 3px solid var(--accent);

@@ -88,10 +88,11 @@ export function renderMarkdown(md) {
         html.push("<ul>");
         inList = true;
       }
-      const checked = task[1].toLowerCase() === "x" ? "checked" : "";
+      const isDone = task[1].toLowerCase() === "x";
+      const checked = isDone ? "checked" : "";
       const idx = taskIndex++;
       html.push(
-        `<li class="task-item"><input type="checkbox" data-task-index="${idx}" ${checked}>${renderInline(task[2])}</li>`
+        `<li class="task-item${isDone ? " is-done" : ""}"><input type="checkbox" data-task-index="${idx}" ${checked}>${renderInline(task[2])}</li>`
       );
       continue;
     }

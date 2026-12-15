@@ -223,17 +223,37 @@ main, footer { position: relative; z-index: 1; }
 .d-content { outline: none; font-size: 13.8px; line-height: 1.75; }
 .d-content p { margin: 0 0 10px; }
 .d-check {
-  display: flex; align-items: center; gap: 9px; margin: 7px 0; cursor: pointer; user-select: none;
-  transition: color 200ms ease;
+  position: relative;
+  display: flex; align-items: center; gap: 10px; margin: 5px -8px; padding: 5px 10px;
+  border-radius: 9px; cursor: pointer; user-select: none; overflow: hidden;
+  transition: background-color 180ms ease, color 220ms ease;
 }
+.d-check:hover { background: var(--surface-2); }
 .d-check .box {
-  width: 16px; height: 16px; border-radius: 5px; border: 1.6px solid var(--line-2);
+  position: relative;
+  width: 18px; height: 18px; border-radius: 6px; border: 1.7px solid var(--line-2);
+  background: var(--surface);
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-  transition: background 200ms ease, border-color 200ms ease, transform 200ms var(--ease);
+  transition: background 200ms ease, border-color 180ms ease, box-shadow 200ms ease, transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.d-check.done .box { background: var(--accent); border-color: var(--accent); transform: scale(1.06); }
-.d-check.done .box::after { content: ""; width: 8px; height: 4px; border-left: 2px solid #fff; border-bottom: 2px solid #fff; transform: rotate(-45deg) translate(1px, -1px); }
-.d-check.done .txt { color: var(--subtle); text-decoration: line-through; }
+.d-check:hover .box { border-color: var(--ink); box-shadow: 0 0 0 3px var(--line); }
+.d-check:active .box { transform: scale(0.86); }
+.d-check .box::after {
+  content: ""; position: absolute; inset: 0;
+  background-color: var(--surface);
+  -webkit-mask: center / 12px 12px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.2 8.4L6.5 11.7L13 4.8' stroke='%23000000' stroke-width='2.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask: center / 12px 12px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.2 8.4L6.5 11.7L13 4.8' stroke='%23000000' stroke-width='2.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  clip-path: inset(0 100% 0 0); opacity: 0;
+  transition: clip-path 240ms cubic-bezier(0.22, 1, 0.36, 1) 40ms, opacity 120ms ease;
+}
+.d-check.done .box {
+  background: var(--ink);
+  border-color: transparent;
+  box-shadow: 0 2px 8px var(--line-2);
+  transform: scale(1);
+}
+.d-check.done .box::after { clip-path: inset(0 0 0 0); opacity: 1; }
+.d-check.done .txt { color: var(--subtle); text-decoration: line-through; text-decoration-color: var(--line-2); }
 .d-attach-chip {
   display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; margin-top: 8px; border-radius: 10px;
   background: var(--surface-2); border: 1px solid var(--line); font-size: 11.5px; font-weight: 500;
