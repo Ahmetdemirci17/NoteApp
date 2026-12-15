@@ -456,11 +456,67 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 /* Note List Pane */
 .list-pane {
   width: 306px;
+  min-width: 220px;
+  max-width: 540px;
   flex-shrink: 0;
   background: var(--bg-list);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
+}
+
+/* Draggable Splitter between Panel 2 (Note List) and Panel 3 (Editor) */
+.pane-resizer {
+  position: relative;
+  width: 9px;
+  margin-left: -5px;
+  margin-right: -4px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  z-index: 15;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pane-resizer::before {
+  content: "";
+  width: 2px;
+  height: 100%;
+  background: transparent;
+  transition: background-color 160ms ease;
+}
+
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  width: 4px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  opacity: 0;
+  transition: opacity 160ms ease, background-color 160ms ease, transform 160ms ease;
+}
+
+.pane-resizer:hover::before,
+.pane-resizer:focus-visible::before,
+.pane-resizer.dragging::before {
+  background: var(--accent);
+}
+
+.pane-resizer:hover::after,
+.pane-resizer:focus-visible::after,
+.pane-resizer.dragging::after {
+  opacity: 1;
+  background: var(--accent);
+  transform: scaleY(1.1);
+}
+
+body.is-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 
 .list-head { padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
@@ -547,20 +603,52 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .chip-mini { padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 
 /* Editor Pane */
-.editor-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-editor); }
+.editor-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-editor);
+  container-type: inline-size;
+  container-name: editor;
+}
 
 .editor-header {
-  height: 56px;
-  padding: 0 22px;
+  min-height: 56px;
+  padding: 8px 20px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   flex-shrink: 0;
 }
 
-.editor-controls { display: flex; align-items: center; gap: 6px; }
+.editor-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.editor-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+@container editor (max-width: 640px) {
+  .editor-header {
+    padding: 8px 14px;
+  }
+  .editor-header .mobile-hide-label {
+    display: none;
+  }
+}
 
 .icon-btn {
   display: inline-flex;
@@ -587,6 +675,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   color: var(--text-secondary);
   font-size: 12.5px;
   font-weight: 500;
+  max-width: 150px;
 }
 
 .md-toolbar {
@@ -985,6 +1074,190 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   gap: 12px;
 }
 
-@media (max-width: 900px) {
-  .list-pane { width: 250px; }
+@media (max-width: 960px) and (min-width: 769px) {
+  .list-pane { min-width: 210px; }
+}
+
+.mobile-only-btn,
+.mobile-only-header {
+  display: none;
+}
+
+/* ===== MOBILE SINGLE-PANEL LAYOUT (<= 768px) ===== */
+@media (max-width: 768px) {
+  html, body, #vela-root {
+    height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  .mobile-only-btn {
+    display: inline-flex;
+  }
+
+  .mobile-only-header {
+    display: flex;
+  }
+
+  .pane-resizer {
+    display: none !important;
+  }
+
+  .shell {
+    position: relative;
+    width: 100%;
+    height: 100dvh;
+  }
+
+  /* Hide all panels by default on mobile; show strictly ONE active panel */
+  .shell .sidebar,
+  .shell .list-pane,
+  .shell .editor-pane {
+    display: none;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 100dvh;
+    border-right: none;
+  }
+
+  .shell[data-mobile-pane="sidebar"] .sidebar {
+    display: flex;
+  }
+
+  .shell[data-mobile-pane="list"] .list-pane {
+    display: flex;
+  }
+
+  .shell[data-mobile-pane="editor"] .editor-pane {
+    display: flex;
+  }
+
+  /* On mobile, sidebar is always full-width with full labels (never narrow icon rail) */
+  .sidebar.collapsed {
+    width: 100% !important;
+  }
+  .sidebar.collapsed .sidebar-head {
+    justify-content: space-between;
+    padding: 12px 14px;
+  }
+  .sidebar.collapsed .sidebar-nav {
+    display: block;
+    align-items: stretch;
+    padding: 0 12px 16px;
+  }
+  .sidebar.collapsed .nav-item {
+    width: 100%;
+    height: auto;
+    padding: 10px 12px;
+    justify-content: space-between;
+  }
+  .sidebar.collapsed .nav-item-label,
+  .sidebar.collapsed .count,
+  .sidebar.collapsed .nav-section-head,
+  .sidebar.collapsed .tag-cloud,
+  .sidebar.collapsed .logo-text,
+  .sidebar.collapsed .sync-label-text,
+  .sidebar.collapsed .rail-hide {
+    display: inline-flex !important;
+  }
+  .sidebar.collapsed .tag-cloud {
+    display: flex !important;
+  }
+  .sidebar.collapsed .nav-section-head {
+    display: flex !important;
+  }
+  .sidebar.collapsed .sidebar-footer {
+    align-items: stretch;
+    padding: 12px;
+  }
+  .sidebar.collapsed .sync-pill {
+    width: 100%;
+    height: auto;
+    padding: 9px 12px;
+    justify-content: space-between;
+  }
+  .sidebar.collapsed .footer-row {
+    flex-direction: row;
+  }
+
+  .nav-item {
+    padding: 10px 12px;
+    min-height: 44px;
+  }
+
+  .list-head {
+    padding: 12px 14px 10px;
+  }
+
+  .note-card {
+    padding: 14px;
+  }
+
+  .editor-header {
+    height: auto;
+    min-height: 54px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .editor-controls {
+    gap: 3px;
+    flex-wrap: wrap;
+  }
+
+  .editor-controls .btn-save {
+    padding: 5px 8px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
+  .editor-controls .icon-btn {
+    padding: 5px 6px;
+    font-size: 11.5px;
+  }
+
+  .editor-controls .theme-group {
+    padding: 2px;
+  }
+
+  .editor-controls .theme-group button {
+    padding: 4px 6px;
+    font-size: 11.5px;
+  }
+
+  .mobile-hide-label {
+    display: none;
+  }
+
+  .md-toolbar {
+    padding: 6px 12px;
+    gap: 4px;
+  }
+
+  .md-toolbar .icon-btn {
+    min-width: 36px;
+    height: 34px;
+  }
+
+  .editor-inner {
+    padding: 18px 16px 56px;
+  }
+
+  .note-title-input {
+    font-size: 22px;
+  }
+
+  .editor-footer {
+    padding: 8px 14px;
+    font-size: 11px;
+  }
+
+  .auth-page {
+    padding: 72px 14px 24px;
+  }
+
+  .auth-card {
+    padding: 24px 20px;
+  }
 }

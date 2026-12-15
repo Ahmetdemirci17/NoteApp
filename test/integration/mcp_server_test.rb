@@ -48,6 +48,9 @@ class McpServerTest < ActionDispatch::IntegrationTest
     stored = @user.notes.find_by!(client_id: created["id"])
     assert_not_includes stored.encrypted_payload, "Claude"
     assert_equal "Claude yazdı", VaultCryptoService.decrypt_json(@key, stored.encrypted_payload, stored.iv)["body"]
+    assert stored.folder_client_id.present?, "Note created without folder_id should default to Genel"
+    genel_folder = @user.folders.find_by!(client_id: stored.folder_client_id)
+    assert_equal "Genel", VaultCryptoService.decrypt_json(@key, genel_folder.encrypted_payload, genel_folder.iv)["name"]
 
     res = mcp({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "update_note", arguments: { note_id: created["id"], body: "Güncellendi" } } })
     assert_equal "updated", JSON.parse(res.dig("result", "content", 0, "text"))["status"]

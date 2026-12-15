@@ -22,8 +22,27 @@ import {
 import { escapeHtml, renderMarkdown, stripMarkdown } from "./markdown.js";
 
 const THEME_KEY = "vela-rails-theme-v1";
+const LIST_WIDTH_KEY = "vela-list-width-v1";
+const DEFAULT_LIST_WIDTH = 306;
+const MIN_LIST_WIDTH = 220;
+const MAX_LIST_WIDTH = 540;
 const FOLDER_COLORS = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2"];
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024; // 4MB encrypted inside note
+
+function loadSavedListWidth() {
+  const raw = Number(localStorage.getItem(LIST_WIDTH_KEY));
+  if (Number.isFinite(raw) && raw >= MIN_LIST_WIDTH && raw <= MAX_LIST_WIDTH) {
+    return Math.round(raw);
+  }
+  return DEFAULT_LIST_WIDTH;
+}
+
+function clampListWidth(width) {
+  const sidebarW = state.sidebarCollapsed ? 64 : 248;
+  const viewportMax = Math.max(MIN_LIST_WIDTH, window.innerWidth - sidebarW - 340);
+  const upper = Math.min(MAX_LIST_WIDTH, viewportMax);
+  return Math.round(Math.max(MIN_LIST_WIDTH, Math.min(upper, width)));
+}
 
 const ICONS = {
   all: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`,
@@ -39,7 +58,9 @@ const ICONS = {
   google: `<svg width="16" height="16" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1z"/><path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/></svg>`,
   download: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`,
   save: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>`,
-  check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`
+  check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+  menu: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>`,
+  back: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`
 };
 
 // Strict Auth Gate: user MUST authenticate (session + vaultKey required to enter workspace)
@@ -56,6 +77,8 @@ const state = {
   selectedNoteId: null,
   viewMode: "rich", // "rich" (live Bold/Italic/Checkboxes) | "markdown" (raw source)
   sidebarCollapsed: false,
+  listWidth: loadSavedListWidth(),
+  mobilePane: "list", // "sidebar" | "list" | "editor" (single-panel mobile navigation)
   syncStatus: "idle",
   searchOpen: false,
   searchQuery: "",
@@ -389,20 +412,70 @@ async function bootstrapWorkspace() {
       state.selectedNoteId = welcome.id;
       await runSync();
     } else {
+      const migrated = await normalizeUnassignedNotes();
+      if (migrated) {
+        await runSync();
+      }
       const first = getFilteredNotes()[0];
       state.selectedNoteId = first ? first.id : null;
       state.syncStatus = "synced";
     }
   } catch {
+    await normalizeUnassignedNotes();
     state.syncStatus = navigator.onLine ? "error" : "offline";
   }
   render();
 }
 
+function isGeneralFolder(folder) {
+  return Boolean(folder && String(folder.name || "").trim().toLocaleLowerCase("tr") === "genel");
+}
+
 function getActiveFolders() {
   return state.folders
     .filter((f) => f.deletedAt === null)
-    .sort((a, b) => a.name.localeCompare(b.name, "tr"));
+    .sort((a, b) => {
+      const aGen = isGeneralFolder(a) ? 0 : 1;
+      const bGen = isGeneralFolder(b) ? 0 : 1;
+      if (aGen !== bGen) return aGen - bGen;
+      return a.name.localeCompare(b.name, "tr");
+    });
+}
+
+function getGeneralFolder() {
+  return getActiveFolders().find((f) => isGeneralFolder(f)) || null;
+}
+
+async function ensureGeneralFolder() {
+  const existing = getGeneralFolder();
+  if (existing) return existing;
+  const folder = {
+    id: crypto.randomUUID(),
+    name: "Genel",
+    color: "#2563EB",
+    updatedAt: Date.now(),
+    deletedAt: null
+  };
+  state.folders.push(folder);
+  await saveLocalFolder(folder, true);
+  return folder;
+}
+
+async function normalizeUnassignedNotes() {
+  const hadGeneral = Boolean(getGeneralFolder());
+  const general = await ensureGeneralFolder();
+  const activeFolderIds = new Set(getActiveFolders().map((f) => f.id));
+  let changed = !hadGeneral;
+
+  for (const n of state.notes) {
+    if (!n.folderId || !activeFolderIds.has(n.folderId)) {
+      n.folderId = general.id;
+      n.updatedAt = Date.now();
+      await saveLocalNote(n, true);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function getFilteredNotes() {
@@ -456,9 +529,16 @@ function getFilterTitle() {
 }
 
 async function createNote() {
+  const general = await ensureGeneralFolder();
+  const activeFolderIds = new Set(getActiveFolders().map((f) => f.id));
+  const targetFolderId =
+    state.filter.type === "folder" && activeFolderIds.has(state.filter.folderId)
+      ? state.filter.folderId
+      : general.id;
+
   const note = {
     id: crypto.randomUUID(),
-    folderId: state.filter.type === "folder" ? state.filter.folderId : null,
+    folderId: targetFolderId,
     title: "",
     body: "",
     tags: state.filter.type === "tag" ? [state.filter.tag] : [],
@@ -470,6 +550,7 @@ async function createNote() {
   if (state.filter.type === "trash") state.filter = { type: "all" };
   state.notes.unshift(note);
   state.selectedNoteId = note.id;
+  state.mobilePane = "editor";
   await saveLocalNote(note, true);
   scheduleSync();
   render();
@@ -927,12 +1008,15 @@ function renderWorkspace() {
   const collapsed = state.sidebarCollapsed;
 
   root.innerHTML = `
-    <div class="shell">
+    <div class="shell" data-mobile-pane="${state.mobilePane}">
       <aside class="sidebar ${collapsed ? "collapsed" : ""}">
         <div class="sidebar-head">
           <button type="button" id="btn-logo-collapse" class="logo-toggle-btn" title="${collapsed ? "Sol paneli genişlet" : "Sol paneli küçült"}" aria-label="${collapsed ? "Sol paneli genişlet" : "Sol paneli küçült"}">
             <span class="brand-badge sm">V</span>
             <span class="logo-text">Vela Notes</span>
+          </button>
+          <button type="button" id="btn-mobile-close-sidebar" class="icon-btn mobile-only-btn" title="Not listesine dön" aria-label="Not listesine dön">
+            Notlar →
           </button>
         </div>
 
@@ -1039,11 +1123,14 @@ function renderWorkspace() {
         </div>
       </aside>
 
-      <section class="list-pane">
+      <section id="list-pane" class="list-pane" style="width:${clampListWidth(state.listWidth)}px;">
         <div class="list-head">
           <div class="list-title-row">
-            <div style="display:flex; align-items:center; gap:8px;">
-              <h2 class="list-title">${escapeHtml(getFilterTitle())}</h2>
+            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+              <button type="button" id="btn-mobile-menu" class="icon-btn mobile-only-btn" style="padding:6px; margin-left:-4px;" title="Menü ve klasörler" aria-label="Menüyü aç">
+                ${ICONS.menu}
+              </button>
+              <h2 class="list-title" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(getFilterTitle())}</h2>
               <span style="font-size:12px; color:var(--text-muted);">${filtered.length}</span>
             </div>
             ${
@@ -1096,10 +1183,18 @@ function renderWorkspace() {
         </div>
       </section>
 
+      <div id="pane-resizer" class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="Not listesi genişliğini ayarla" aria-valuemin="${MIN_LIST_WIDTH}" aria-valuemax="${MAX_LIST_WIDTH}" aria-valuenow="${clampListWidth(state.listWidth)}" tabindex="0" title="Genişliği ayarlamak için sürükle (sıfırlamak için çift tıkla)"></div>
+
       <main class="editor-pane">
         ${
           !note
             ? `
+          <header class="editor-header mobile-only-header" style="width:100%;">
+            <button type="button" id="btn-mobile-back" class="icon-btn" style="margin-left:-6px;" aria-label="Not listesine dön">
+              ${ICONS.back}
+              <span>Notlar</span>
+            </button>
+          </header>
           <div class="empty-state">
             <h3 style="margin:0 0 8px; color:var(--text-primary);">Bir not seç veya yeni bir tane oluştur</h3>
             <p style="margin:0 0 16px; font-size:13.5px;">Notların ve eklediğin dosyalar cihazında şifrelenerek saklanır.</p>
@@ -1107,17 +1202,23 @@ function renderWorkspace() {
           </div>`
             : `
           <header class="editor-header">
-            <div style="display:flex; align-items:center; gap:10px;">
+            <div class="editor-header-left">
+              <button type="button" id="btn-mobile-back" class="icon-btn mobile-only-btn" style="padding:6px 8px; margin-left:-6px;" title="Not listesine dön" aria-label="Not listesine dön">
+                ${ICONS.back}
+                <span>Notlar</span>
+              </button>
               <select id="note-folder-select" class="folder-select" ${isNoteTrashed ? "disabled" : ""}>
-                <option value="">Klasörsüz</option>
                 ${activeFolders
-                  .map(
-                    (f) =>
-                      `<option value="${f.id}" ${note.folderId === f.id ? "selected" : ""}>${escapeHtml(f.name)}</option>`
-                  )
+                  .map((f) => {
+                    const fallbackId = getGeneralFolder()?.id || activeFolders[0]?.id || "";
+                    const effectiveId = activeFolders.some((x) => x.id === note.folderId)
+                      ? note.folderId
+                      : fallbackId;
+                    return `<option value="${f.id}" ${effectiveId === f.id ? "selected" : ""}>${escapeHtml(f.name)}</option>`;
+                  })
                   .join("")}
               </select>
-              <span style="font-size:12px; color:var(--text-muted);">${formatRelative(note.updatedAt)}</span>
+              <span class="mobile-hide-label" style="font-size:12px; color:var(--text-muted); white-space:nowrap;">${formatRelative(note.updatedAt)}</span>
             </div>
 
             <div class="editor-controls">
@@ -1130,7 +1231,7 @@ function renderWorkspace() {
                 </button>
                 <button type="button" id="btn-attach" class="icon-btn" title="Dosya veya görsel ekle (şifreli)">
                   ${ICONS.attach}
-                  <span>Attach</span>
+                  <span class="mobile-hide-label">Attach</span>
                 </button>
                 <input type="file" id="attach-file-input" multiple style="display:none;">
                 <div class="theme-group">
@@ -1409,8 +1510,92 @@ function bindWorkspaceEvents() {
   const btnLogoCollapse = document.getElementById("btn-logo-collapse");
   if (btnLogoCollapse) {
     btnLogoCollapse.onclick = () => {
-      state.sidebarCollapsed = !state.sidebarCollapsed;
+      if (window.innerWidth <= 768) {
+        state.mobilePane = "list";
+      } else {
+        state.sidebarCollapsed = !state.sidebarCollapsed;
+      }
       render();
+    };
+  }
+
+  const btnMobileCloseSidebar = document.getElementById("btn-mobile-close-sidebar");
+  if (btnMobileCloseSidebar) {
+    btnMobileCloseSidebar.onclick = () => {
+      state.mobilePane = "list";
+      render();
+    };
+  }
+
+  const btnMobileMenu = document.getElementById("btn-mobile-menu");
+  if (btnMobileMenu) {
+    btnMobileMenu.onclick = () => {
+      state.mobilePane = "sidebar";
+      render();
+    };
+  }
+
+  const btnMobileBack = document.getElementById("btn-mobile-back");
+  if (btnMobileBack) {
+    btnMobileBack.onclick = () => {
+      state.mobilePane = "list";
+      render();
+    };
+  }
+
+  // Draggable Resizer between Panel 2 (Note List) and Panel 3 (Editor)
+  const resizer = document.getElementById("pane-resizer");
+  const listPane = document.getElementById("list-pane");
+  if (resizer && listPane) {
+    const applyWidth = (nextWidth, persist = false) => {
+      const clamped = clampListWidth(nextWidth);
+      state.listWidth = clamped;
+      listPane.style.width = `${clamped}px`;
+      resizer.setAttribute("aria-valuenow", String(clamped));
+      if (persist) localStorage.setItem(LIST_WIDTH_KEY, String(clamped));
+    };
+
+    resizer.onpointerdown = (e) => {
+      if (e.button !== 0 || window.innerWidth <= 768) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = listPane.getBoundingClientRect().width;
+      resizer.classList.add("dragging");
+      document.body.classList.add("is-resizing");
+      if (resizer.setPointerCapture) {
+        try { resizer.setPointerCapture(e.pointerId); } catch {}
+      }
+
+      const onMove = (ev) => {
+        applyWidth(startWidth + (ev.clientX - startX), false);
+      };
+      const onUp = () => {
+        resizer.classList.remove("dragging");
+        document.body.classList.remove("is-resizing");
+        localStorage.setItem(LIST_WIDTH_KEY, String(state.listWidth));
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    };
+
+    resizer.ondblclick = () => applyWidth(DEFAULT_LIST_WIDTH, true);
+
+    resizer.onkeydown = (e) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        applyWidth(state.listWidth - 16, true);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        applyWidth(state.listWidth + 16, true);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        applyWidth(DEFAULT_LIST_WIDTH, true);
+      }
     };
   }
 
@@ -1419,6 +1604,7 @@ function bindWorkspaceEvents() {
       state.filter = { type: btn.dataset.nav };
       const first = getFilteredNotes()[0];
       state.selectedNoteId = first ? first.id : null;
+      state.mobilePane = "list";
       render();
     };
   });
@@ -1428,6 +1614,7 @@ function bindWorkspaceEvents() {
       state.filter = { type: "folder", folderId: btn.dataset.folder };
       const first = getFilteredNotes()[0];
       state.selectedNoteId = first ? first.id : null;
+      state.mobilePane = "list";
       render();
     };
   });
@@ -1437,6 +1624,7 @@ function bindWorkspaceEvents() {
       state.filter = { type: "tag", tag: btn.dataset.tag };
       const first = getFilteredNotes()[0];
       state.selectedNoteId = first ? first.id : null;
+      state.mobilePane = "list";
       render();
     };
   });
@@ -1461,6 +1649,7 @@ function bindWorkspaceEvents() {
   document.querySelectorAll("[data-note-id]").forEach((btn) => {
     btn.onclick = () => {
       state.selectedNoteId = btn.dataset.noteId;
+      state.mobilePane = "editor";
       render();
     };
   });
@@ -1670,7 +1859,8 @@ function bindWorkspaceEvents() {
     const folderSelect = document.getElementById("note-folder-select");
     if (folderSelect) {
       folderSelect.onchange = (e) => {
-        note.folderId = e.target.value || null;
+        const fallbackId = getGeneralFolder()?.id || getActiveFolders()[0]?.id || null;
+        note.folderId = e.target.value || fallbackId;
         void persistNote(note, true);
       };
     }
@@ -1688,6 +1878,7 @@ function bindWorkspaceEvents() {
       btnTrash.onclick = () => {
         note.deletedAt = Date.now();
         note.isPinned = false;
+        state.mobilePane = "list";
         void persistNote(note, true);
       };
     }
@@ -1767,7 +1958,12 @@ function bindWorkspaceEvents() {
       input.onkeydown = (e) => { if (e.key === "Escape") { state.searchOpen = false; render(); } };
     }
     document.querySelectorAll("[data-search-pick]").forEach((btn) => {
-      btn.onclick = () => { state.selectedNoteId = btn.dataset.searchPick; state.searchOpen = false; render(); };
+      btn.onclick = () => {
+        state.selectedNoteId = btn.dataset.searchPick;
+        state.searchOpen = false;
+        state.mobilePane = "editor";
+        render();
+      };
     });
     const cmdNew = document.getElementById("cmd-new-note");
     if (cmdNew) cmdNew.onclick = () => { state.searchOpen = false; void createNote(); };
@@ -1871,6 +2067,7 @@ function bindWorkspaceEvents() {
               const next = getFilteredNotes()[0];
               state.selectedNoteId = next ? next.id : null;
             }
+            state.mobilePane = "list";
           } else if (cfg.mode === "empty") {
             const trashedIds = state.notes.filter((n) => n.deletedAt !== null).map((n) => n.id);
             if (navigator.onLine && state.session?.token) {
@@ -1921,6 +2118,17 @@ window.addEventListener("beforeunload", (e) => {
   if (state.session && state.hasUnsavedChanges) {
     e.preventDefault();
     e.returnValue = "Kaydedilmeyen değişiklikler silinecektir.";
+  }
+});
+
+window.addEventListener("resize", () => {
+  if (!state.session || window.innerWidth <= 768) return;
+  const listPane = document.getElementById("list-pane");
+  if (!listPane) return;
+  const clamped = clampListWidth(state.listWidth);
+  if (clamped !== state.listWidth) {
+    state.listWidth = clamped;
+    listPane.style.width = `${clamped}px`;
   }
 });
 

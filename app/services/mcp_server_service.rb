@@ -230,9 +230,11 @@ class McpServerService
     }
     enc = VaultCryptoService.encrypt_json(@key_bytes, payload)
 
+    folder_id = args["folder_id"].presence || ensure_general_folder_id
+
     note = @user.notes.create!(
       client_id: client_id,
-      folder_client_id: args["folder_id"].presence,
+      folder_client_id: folder_id,
       encrypted_payload: enc[:encrypted_payload],
       iv: enc[:iv],
       is_pinned: ActiveModel::Type::Boolean.new.cast(args["is_pinned"]) || false,
@@ -242,6 +244,7 @@ class McpServerService
     {
       status: "created",
       id: note.client_id,
+      folder_id: note.folder_client_id,
       title: payload[:title],
       tags: payload[:tags],
       updated_at: note.updated_at_ms
@@ -263,7 +266,7 @@ class McpServerService
     now_ms = (Time.current.to_f * 1000).to_i
 
     row.update!(
-      folder_client_id: args.key?("folder_id") ? args["folder_id"].presence : row.folder_client_id,
+      folder_client_id: args.key?("folder_id") ? (args["folder_id"].presence || ensure_general_folder_id) : (row.folder_client_id.presence || ensure_general_folder_id),
       encrypted_payload: enc[:encrypted_payload],
       iv: enc[:iv],
       is_pinned: args.key?("is_pinned") ? ActiveModel::Type::Boolean.new.cast(args["is_pinned"]) : row.is_pinned,
@@ -287,6 +290,23 @@ class McpServerService
       { id: row.client_id, name: payload["name"].to_s, color: payload["color"].to_s }
     end
     { count: folders.size, folders: folders }
+  end
+
+  def ensure_general_folder_id
+    @user.folders.where(deleted_at_ms: nil).find_each do |row|
+      payload = decrypt_row(row)
+      return row.client_id if payload && payload["name"].to_s.strip.casecmp("genel").zero?
+    end
+
+    now_ms = (Time.current.to_f * 1000).to_i
+    enc = VaultCryptoService.encrypt_json(@key_bytes, { name: "Genel", color: "#2563EB" })
+    folder = @user.folders.create!(
+      client_id: SecureRandom.uuid,
+      encrypted_payload: enc[:encrypted_payload],
+      iv: enc[:iv],
+      updated_at_ms: now_ms
+    )
+    folder.client_id
   end
 
   def decrypt_row(row)
